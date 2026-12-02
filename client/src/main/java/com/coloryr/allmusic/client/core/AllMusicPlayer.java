@@ -4,6 +4,7 @@ import com.coloryr.allmusic.client.core.objs.PlayTaskObj;
 import com.coloryr.allmusic.client.core.player.decoder.BuffPack;
 import com.coloryr.allmusic.client.core.player.decoder.IDecoder;
 import com.coloryr.allmusic.client.core.player.decoder.flac.FlacDecoder;
+import com.coloryr.allmusic.client.core.player.decoder.m4a.FragmentedM4ADecoder;
 import com.coloryr.allmusic.client.core.player.decoder.m4a.M4ADecoder;
 import com.coloryr.allmusic.client.core.player.decoder.mp3.Mp3Decoder;
 import com.coloryr.allmusic.client.core.player.decoder.ogg.OggDecoder;
@@ -16,6 +17,8 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.openal.AL10;
 
 import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.Buffer;
@@ -47,6 +50,15 @@ public class AllMusicPlayer extends InputStream {
     private boolean isRun;
     private boolean isChat;
     private int chatCount = 0;
+    private boolean downloading = false;
+    private int pendingTime = -1;
+    private long pendingAt = 0L;
+    private File fragmentFile = null;
+
+    /** 分片音频下载上限，64 MiB。 */
+    private static final long MAX_FRAGMENT_BYTES = 64L * 1024L * 1024L;
+    /** 分片音频下载总时限，90 秒。 */
+    private static final long FRAGMENT_DEADLINE_MS = 90000L;
 
     public AllMusicPlayer(IntBuffer source) {
         this.source = source;
@@ -77,6 +89,12 @@ public class AllMusicPlayer extends InputStream {
 
     public void setTime(int time) {
         if (nowTask == null) {
+            return;
+        }
+        if (downloading) {
+            // 下载期间只记录最新位置，避免打断下载或从头开始
+            pendingTime = time;
+            pendingAt = System.nanoTime();
             return;
         }
         isClose = true;
@@ -208,12 +226,38 @@ public class AllMusicPlayer extends InputStream {
                     continue;
                 }
 
-                byte[] head = new byte[4];
-                content.mark(4);
-                content.read(head);
+                byte[] head = new byte[12];
+                content.mark(12);
+                int headRead = content.read(head);
                 content.reset();
+                boolean mp4 = headRead >= 8
+                        && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p';
+                boolean fragmented = mp4 && headRead >= 12
+                        && head[8] == 'i' && head[9] == 's' && head[10] == 'o' && head[11] == '6';
 
-                if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0x1c) {
+                if (mp4) {
+                    File source = null;
+                    downloading = true;
+                    pendingTime = -1;
+                    try {
+                        source = downloadFragment(nowTask.url);
+                    } catch (Exception e) {
+                        downloading = false;
+                        AllMusicCore.bridge.sendMessage("获取音乐失败");
+                        e.printStackTrace();
+                        continue;
+                    } finally {
+                        downloading = false;
+                    }
+                    fragmentFile = source;
+                    try {
+                        decoder = new FragmentedM4ADecoder(source);
+                    } catch (Exception e) {
+                        AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
+                        e.printStackTrace();
+                        continue;
+                    }
+                } else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0x1c) {
                     decoder = new M4ADecoder(this);
                 } else if ((head[0] == 'I' && head[1] == 'D' && head[2] == '3')
                         || (head[0] == (byte) 0xFF && head[1] == (byte) 0xFB)
@@ -239,6 +283,12 @@ public class AllMusicPlayer extends InputStream {
                 int frequency = decoder.getOutputFrequency();
                 int channels = decoder.getOutputChannels();
                 if (channels != 1 && channels != 2) continue;
+                if (pendingTime >= 0) {
+                    // 下载期间收到过位置更新，按最新位置加上下载耗时起播
+                    long elapsed = (System.nanoTime() - pendingAt) / 1000000L;
+                    nowTask.time = pendingTime + (int) elapsed;
+                    pendingTime = -1;
+                }
                 if (nowTask.time != 0) {
                     decoder.set(nowTask.time);
                 }
@@ -374,6 +424,55 @@ public class AllMusicPlayer extends InputStream {
         semaphore.release();
     }
 
+    /**
+     * 把分片音频下载到临时文件。
+     * <p>
+     * 客户端解码分片 MP4 需要按偏移反复读取，先落盘再解析最直接；下载期间的播放
+     * 位置更新只记录不打断，下载完成后按最新位置起播。
+     *
+     * @param url 音频地址
+     * @return 临时文件
+     * @throws IOException 下载失败
+     */
+    private File downloadFragment(String url) throws IOException {
+        File target = File.createTempFile("allmusic-fmp4-", ".mp4");
+        long deadline = System.currentTimeMillis() + FRAGMENT_DEADLINE_MS;
+        HttpGet request = new HttpGet(url);
+        request.setHeader("Range", "bytes=0-");
+        response = AllMusicCore.client.execute(request);
+        int code = response.getCode();
+        if (code < 200 || code >= 400) {
+            throw new IOException("unexpected code " + code);
+        }
+        HttpEntity entity = response.getEntity();
+        if (entity == null) {
+            throw new IOException("response entity is null");
+        }
+        long written = 0L;
+        try (InputStream in = entity.getContent();
+             FileOutputStream output = new FileOutputStream(target)) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                written += read;
+                if (written > MAX_FRAGMENT_BYTES) {
+                    throw new IOException("audio exceeds size limit");
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new IOException("audio download timed out");
+                }
+                if (!isRun) {
+                    throw new IOException("player stopped");
+                }
+                output.write(buffer, 0, read);
+            }
+        }
+        if (written == 0L) {
+            throw new IOException("empty audio response");
+        }
+        return target;
+    }
+
     private void streamClose() throws IOException {
         if (response != null) {
             response.close(CloseMode.IMMEDIATE);
@@ -389,6 +488,13 @@ public class AllMusicPlayer extends InputStream {
         if (decoder != null) {
             decoder.close();
             decoder = null;
+        }
+        if (fragmentFile != null) {
+            File file = fragmentFile;
+            fragmentFile = null;
+            if (file.exists() && !file.delete()) {
+                file.deleteOnExit();
+            }
         }
     }
 

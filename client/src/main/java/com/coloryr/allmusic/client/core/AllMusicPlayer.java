@@ -109,6 +109,12 @@ public class AllMusicPlayer extends InputStream {
         contentLength = -1;
         HttpGet request = new HttpGet(nowTask.url);
         request.setHeader("Range", "bytes=" + local + "-");
+        // B 站 CDN 的部分主机要求站内来源，缺失会返回 403。
+        if (nowTask.url.contains("bilivideo") || nowTask.url.contains("hdslb")
+                || nowTask.url.contains("bilibili")) {
+            request.setHeader("Referer", "https://www.bilibili.com/");
+            request.setHeader("Origin", "https://www.bilibili.com");
+        }
         response = AllMusicCore.client.execute(request);
         int statusCode = response.getCode();
         if (statusCode < 200 || statusCode >= 400) {

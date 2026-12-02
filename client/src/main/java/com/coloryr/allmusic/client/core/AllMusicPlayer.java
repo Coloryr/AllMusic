@@ -232,30 +232,39 @@ public class AllMusicPlayer extends InputStream {
                 content.reset();
                 boolean mp4 = headRead >= 8
                         && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p';
+                // 只有分片 MP4 才需要先落盘；普通 M4A（中转产物与网易云）继续流式播放
                 boolean fragmented = mp4 && headRead >= 12
-                        && head[8] == 'i' && head[9] == 's' && head[10] == 'o' && head[11] == '6';
+                        && ((head[8] == 'i' && head[9] == 's' && head[10] == 'o')
+                        || (head[8] == 'd' && head[9] == 'a' && head[10] == 's' && head[11] == 'h'));
 
-                if (mp4) {
+                if (fragmented) {
                     File source = null;
                     downloading = true;
                     pendingTime = -1;
                     try {
-                        source = downloadFragment(nowTask.url);
+                        source = downloadFragment();
                     } catch (Exception e) {
-                        downloading = false;
                         AllMusicCore.bridge.sendMessage("获取音乐失败");
                         e.printStackTrace();
                         continue;
                     } finally {
                         downloading = false;
                     }
+                    if (!isRun) {
+                        continue;
+                    }
                     fragmentFile = source;
                     try {
                         decoder = new FragmentedM4ADecoder(source);
                     } catch (Exception e) {
-                        AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
-                        e.printStackTrace();
-                        continue;
+                        // 品牌像分片但实际是普通 MP4，回退到常规解码
+                        try {
+                            decoder = new M4ADecoder(new java.io.FileInputStream(source));
+                        } catch (Exception e2) {
+                            AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
+                            e2.printStackTrace();
+                            continue;
+                        }
                     }
                 } else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0x1c) {
                     decoder = new M4ADecoder(this);
@@ -434,23 +443,15 @@ public class AllMusicPlayer extends InputStream {
      * @return 临时文件
      * @throws IOException 下载失败
      */
-    private File downloadFragment(String url) throws IOException {
+    private File downloadFragment() throws IOException {
         File target = File.createTempFile("allmusic-fmp4-", ".mp4");
         long deadline = System.currentTimeMillis() + FRAGMENT_DEADLINE_MS;
-        HttpGet request = new HttpGet(url);
-        request.setHeader("Range", "bytes=0-");
-        response = AllMusicCore.client.execute(request);
-        int code = response.getCode();
-        if (code < 200 || code >= 400) {
-            throw new IOException("unexpected code " + code);
-        }
-        HttpEntity entity = response.getEntity();
-        if (entity == null) {
-            throw new IOException("response entity is null");
+        if (content == null) {
+            throw new IOException("no open audio stream");
         }
         long written = 0L;
-        try (InputStream in = entity.getContent();
-             FileOutputStream output = new FileOutputStream(target)) {
+        try (FileOutputStream output = new FileOutputStream(target)) {
+            InputStream in = content;
             byte[] buffer = new byte[16384];
             int read;
             while ((read = in.read(buffer)) > 0) {

@@ -17,7 +17,7 @@ public class ICStream implements Constants, HCB, ScaleFactorTable, IQTable {
 
     private static final int SF_DELTA = 60;
     private static final int SF_OFFSET = 200;
-    private static int randomState = 0x1F2E3D4C;
+    private int randomState = 0x1F2E3D4C;
     private final int frameLength;
     //always needed
     private final ICSInfo info;
@@ -218,15 +218,16 @@ public class ICStream implements Constants, HCB, ScaleFactorTable, IQTable {
                 } else if (hcb == NOISE_HCB) {
                     //apply PNS: fill with random values
                     for (w = 0; w < groupLen; w++, off += 128) {
-                        float energy = 0;
+                        double energy = 0;
 
                         for (k = 0; k < width; k++) {
-                            randomState *= 1664525 + 1013904223;
+                            // 显式展开线性同余，避免 *= 与 + 优先级导致乘数恒为偶数而归零
+                            randomState = randomState * 1664525 + 1013904223;
                             data[off + k] = randomState;
-                            energy += data[off + k] * data[off + k];
+                            energy += (double) data[off + k] * data[off + k];
                         }
 
-                        final float scale = (float) (scaleFactors[idx] / Math.sqrt(energy));
+                        final float scale = energy > 0.0 ? (float) (scaleFactors[idx] / Math.sqrt(energy)) : 0.0f;
                         for (k = 0; k < width; k++) {
                             data[off + k] *= scale;
                         }

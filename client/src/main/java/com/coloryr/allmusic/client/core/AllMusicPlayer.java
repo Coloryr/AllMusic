@@ -18,12 +18,15 @@ import org.lwjgl.openal.AL10;
 
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Stack;
 import java.util.concurrent.Semaphore;
@@ -35,7 +38,7 @@ public class AllMusicPlayer extends InputStream {
     private final Semaphore semaphore = new Semaphore(0);
     private final Semaphore semaphoreReload = new Semaphore(0);
 
-    private PlayTaskObj nowTask;
+    private volatile PlayTaskObj nowTask;
     private CloseableHttpResponse response;
     private BufferedInputStream content;
     private boolean isClose = false;
@@ -50,10 +53,11 @@ public class AllMusicPlayer extends InputStream {
     private boolean isRun;
     private boolean isChat;
     private int chatCount = 0;
-    private boolean downloading = false;
-    private int pendingTime = -1;
-    private long pendingAt = 0L;
+    private volatile boolean downloading = false;
+    private volatile int pendingTime = -1;
+    private volatile long pendingAt = 0L;
     private File fragmentFile = null;
+    private InputStream fragmentStream = null;
 
     /** 分片音频下载上限，64 MiB。 */
     private static final long MAX_FRAGMENT_BYTES = 64L * 1024L * 1024L;
@@ -110,8 +114,7 @@ public class AllMusicPlayer extends InputStream {
         HttpGet request = new HttpGet(nowTask.url);
         request.setHeader("Range", "bytes=" + local + "-");
         // B 站 CDN 的部分主机要求站内来源，缺失会返回 403。
-        if (nowTask.url.contains("bilivideo") || nowTask.url.contains("hdslb")
-                || nowTask.url.contains("bilibili")) {
+        if (isBilibiliHost(nowTask.url)) {
             request.setHeader("Referer", "https://www.bilibili.com/");
             request.setHeader("Origin", "https://www.bilibili.com");
         }
@@ -244,19 +247,30 @@ public class AllMusicPlayer extends InputStream {
                         || (head[8] == 'd' && head[9] == 'a' && head[10] == 's' && head[11] == 'h'));
 
                 if (fragmented) {
+                    PlayTaskObj currentTask = nowTask;
                     File source = null;
                     downloading = true;
                     pendingTime = -1;
                     try {
-                        source = downloadFragment();
+                        source = downloadFragment(currentTask);
                     } catch (Exception e) {
-                        AllMusicCore.bridge.sendMessage("获取音乐失败");
-                        e.printStackTrace();
+                        closeQuietly();
+                        if (isRun && nowTask == currentTask) {
+                            AllMusicCore.bridge.sendMessage("获取音乐失败");
+                            e.printStackTrace();
+                        }
                         continue;
                     } finally {
                         downloading = false;
                     }
                     if (!isRun) {
+                        deleteFileQuietly(source);
+                        closeQuietly();
+                        return;
+                    }
+                    if (nowTask != currentTask) {
+                        deleteFileQuietly(source);
+                        closeQuietly();
                         continue;
                     }
                     fragmentFile = source;
@@ -265,10 +279,12 @@ public class AllMusicPlayer extends InputStream {
                     } catch (Exception e) {
                         // 品牌像分片但实际是普通 MP4，回退到常规解码
                         try {
-                            decoder = new M4ADecoder(new java.io.FileInputStream(source));
+                            fragmentStream = new FileInputStream(source);
+                            decoder = new M4ADecoder(fragmentStream);
                         } catch (Exception e2) {
                             AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
                             e2.printStackTrace();
+                            closeQuietly();
                             continue;
                         }
                     }
@@ -290,6 +306,7 @@ public class AllMusicPlayer extends InputStream {
 
                 if (!decoder.set()) {
                     AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
+                    closeQuietly();
                     continue;
                 }
 
@@ -297,7 +314,10 @@ public class AllMusicPlayer extends InputStream {
 
                 int frequency = decoder.getOutputFrequency();
                 int channels = decoder.getOutputChannels();
-                if (channels != 1 && channels != 2) continue;
+                if (channels != 1 && channels != 2) {
+                    closeQuietly();
+                    continue;
+                }
                 if (pendingTime >= 0) {
                     // 下载期间收到过位置更新，按最新位置加上下载耗时起播
                     long elapsed = (System.nanoTime() - pendingAt) / 1000000L;
@@ -440,44 +460,88 @@ public class AllMusicPlayer extends InputStream {
     }
 
     /**
+     * 判断请求地址主机是否属于 B 站域名。
+     */
+    static boolean isBilibiliHost(String url) {
+        if (url == null || url.isEmpty()) {
+            return false;
+        }
+        try {
+            String host = URI.create(url).getHost();
+            if (host == null) {
+                return false;
+            }
+            String lower = host.toLowerCase(Locale.ROOT);
+            return lower.equals("bilivideo.com") || lower.endsWith(".bilivideo.com")
+                    || lower.equals("bilivideo.cn") || lower.endsWith(".bilivideo.cn")
+                    || lower.equals("hdslb.com") || lower.endsWith(".hdslb.com")
+                    || lower.equals("bilibili.com") || lower.endsWith(".bilibili.com");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /**
      * 把分片音频下载到临时文件。
      * <p>
      * 客户端解码分片 MP4 需要按偏移反复读取，先落盘再解析最直接；下载期间的播放
      * 位置更新只记录不打断，下载完成后按最新位置起播。
      *
-     * @param url 音频地址
+     * @param currentTask 当前下载任务，用于检测切歌或停播
      * @return 临时文件
      * @throws IOException 下载失败
      */
-    private File downloadFragment() throws IOException {
-        File target = File.createTempFile("allmusic-fmp4-", ".mp4");
-        long deadline = System.currentTimeMillis() + FRAGMENT_DEADLINE_MS;
+    private File downloadFragment(PlayTaskObj currentTask) throws IOException {
         if (content == null) {
             throw new IOException("no open audio stream");
         }
+        File target = File.createTempFile("allmusic-fmp4-", ".mp4");
+        long deadline = System.currentTimeMillis() + FRAGMENT_DEADLINE_MS;
         long written = 0L;
-        try (FileOutputStream output = new FileOutputStream(target)) {
-            InputStream in = content;
-            byte[] buffer = new byte[16384];
-            int read;
-            while ((read = in.read(buffer)) > 0) {
-                written += read;
-                if (written > MAX_FRAGMENT_BYTES) {
-                    throw new IOException("audio exceeds size limit");
+        try {
+            try (FileOutputStream output = new FileOutputStream(target)) {
+                InputStream in = content;
+                byte[] buffer = new byte[16384];
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    written += read;
+                    if (written > MAX_FRAGMENT_BYTES) {
+                        throw new IOException("audio exceeds size limit");
+                    }
+                    if (System.currentTimeMillis() > deadline) {
+                        throw new IOException("audio download timed out");
+                    }
+                    if (!isRun || nowTask != currentTask) {
+                        throw new IOException("player stopped");
+                    }
+                    output.write(buffer, 0, read);
                 }
-                if (System.currentTimeMillis() > deadline) {
-                    throw new IOException("audio download timed out");
-                }
-                if (!isRun) {
-                    throw new IOException("player stopped");
-                }
-                output.write(buffer, 0, read);
             }
+            if (written == 0L) {
+                throw new IOException("empty audio response");
+            }
+            return target;
+        } catch (IOException | RuntimeException e) {
+            deleteFileQuietly(target);
+            throw e;
         }
-        if (written == 0L) {
-            throw new IOException("empty audio response");
+    }
+
+    private void closeQuietly() {
+        try {
+            streamClose();
+        } catch (Exception ignored) {
         }
-        return target;
+        try {
+            decodeClose();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void deleteFileQuietly(File file) {
+        if (file != null && file.exists() && !file.delete()) {
+            file.deleteOnExit();
+        }
     }
 
     private void streamClose() throws IOException {
@@ -496,12 +560,15 @@ public class AllMusicPlayer extends InputStream {
             decoder.close();
             decoder = null;
         }
+        if (fragmentStream != null) {
+            InputStream stream = fragmentStream;
+            fragmentStream = null;
+            stream.close();
+        }
         if (fragmentFile != null) {
             File file = fragmentFile;
             fragmentFile = null;
-            if (file.exists() && !file.delete()) {
-                file.deleteOnExit();
-            }
+            deleteFileQuietly(file);
         }
     }
 

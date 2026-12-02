@@ -33,7 +33,6 @@ public class FragmentedM4ADecoder implements IDecoder {
     private final List<Sample> samples = new ArrayList<Sample>();
 
     private int current;
-    private long position;
 
     public FragmentedM4ADecoder(File source) throws IOException {
         this.file = new RandomAccessFile(source, "r");
@@ -125,7 +124,6 @@ public class FragmentedM4ADecoder implements IDecoder {
     }
 
     private void parseTraf(long moofStart, long end) throws IOException {
-        long duration = 0L;
         long size = 0L;
         long baseOffset = -1L;
         while (file.getFilePointer() < end) {
@@ -147,7 +145,7 @@ public class FragmentedM4ADecoder implements IDecoder {
                     readUInt32();
                 }
                 if ((flags & 0x8L) != 0L) {
-                    duration = readUInt32();
+                    readUInt32();
                 }
                 if ((flags & 0x10L) != 0L) {
                     size = readUInt32();

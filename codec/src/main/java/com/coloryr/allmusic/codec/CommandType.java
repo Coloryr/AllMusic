@@ -11,4 +11,5 @@ public enum CommandType {
     POS,
     HUD_DATA,
     TIME,
+    PLAY_HEADERS,
 }

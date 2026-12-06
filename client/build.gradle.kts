@@ -29,6 +29,12 @@ dependencies {
     compileOnly("com.google.code.gson:gson:${Versions.gson}")
     compileOnly("org.lwjgl.lwjgl:lwjgl:2.9.3")
     compileOnly("org.apache.logging.log4j:log4j-core:2.25.4")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("io.netty:netty-all:4.1.109.Final")
+    testImplementation("com.google.code.gson:gson:${Versions.gson}")
+    testImplementation("org.lwjgl.lwjgl:lwjgl:2.9.3")
+    testImplementation("org.apache.logging.log4j:log4j-core:2.25.4")
 }
 
 tasks.register("buildClient") {

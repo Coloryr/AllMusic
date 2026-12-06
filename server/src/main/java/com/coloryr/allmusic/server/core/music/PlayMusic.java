@@ -50,7 +50,7 @@ public class PlayMusic {
     /**
      * 当前歌曲信息
      */
-    public static SongInfoObj nowPlayMusic;
+    public static volatile SongInfoObj nowPlayMusic;
     /**
      * 当前歌词信息
      */
@@ -58,7 +58,11 @@ public class PlayMusic {
     /**
      * 播放链接
      */
-    public static String url;
+    public static volatile String url;
+    /**
+     * 当前曲目下发至客户端的附加 HTTP 请求头
+     */
+    public static volatile Map<String, String> headers = Collections.emptyMap();
     /**
      * 错误次数
      */

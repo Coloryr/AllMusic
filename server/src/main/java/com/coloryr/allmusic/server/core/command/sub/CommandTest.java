@@ -3,7 +3,10 @@ package com.coloryr.allmusic.server.core.command.sub;
 import com.coloryr.allmusic.server.core.AllMusic;
 import com.coloryr.allmusic.server.core.IMusicApi;
 import com.coloryr.allmusic.server.core.command.ACommand;
+import com.coloryr.allmusic.server.core.music.PlayRuntime;
 import com.coloryr.allmusic.server.core.objs.music.SongInfoObj;
+
+import java.util.Map;
 
 public class CommandTest extends ACommand {
     @Override
@@ -32,17 +35,22 @@ public class CommandTest extends ACommand {
         }
 
         if (api.checkId(musicID)) {
-            AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>正在测试解析" + args[1]);
+            AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>正在测试解析" + musicID);
             try {
-                SongInfoObj info = api.getMusic(args[1], "test", false);
+                SongInfoObj info = api.getMusic(musicID, "test", false);
                 if (info == null) {
                     AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>测试解析失败");
                     return;
                 }
                 AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>音乐名称 " + info.getName());
                 AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>音乐作者 " + info.getAuthor());
-                String url = api.getPlayUrl(args[1]);
+                String url = api.getPlayUrl(musicID);
                 AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>播放地址 " + url);
+                Map<String, String> headers = PlayRuntime.resolvePlayHeaders(api, musicID, url);
+                if (!headers.isEmpty()) {
+                    AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>附加请求头 "
+                            + String.join(", ", headers.keySet()));
+                }
             } catch (Exception e) {
                 AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>测试解析错误");
                 e.printStackTrace();

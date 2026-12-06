@@ -282,7 +282,8 @@ public class SideBungee extends BaseSide implements IEconomy {
             return;
         }
         try {
-            runTask(() -> player.sendData(AllMusic.channel, data));
+            // BungeeCord 的 runTask 会投递到异步线程池；直接调用线程安全的 Netty 写通道以保持包顺序
+            player.sendData(AllMusic.channel, data);
         } catch (Exception e) {
             AllMusic.log.data("<light_purple>[AllMusic]<red>数据发送发生错误");
             e.printStackTrace();

@@ -4,6 +4,8 @@ import com.coloryr.allmusic.codec.HudPosObj;
 import com.coloryr.allmusic.codec.MusicPack;
 import com.coloryr.allmusic.server.core.saves.HudSave;
 
+import java.util.Map;
+
 public class AllMusicApi {
 
     /**
@@ -44,6 +46,17 @@ public class AllMusicApi {
      */
     public static void playMusic(String name, String url) {
         AllMusic.side.sendMusic(name, url);
+    }
+
+    /**
+     * 发送播放音乐并附带自定义 HTTP 请求头
+     *
+     * @param name    用户名
+     * @param url     链接
+     * @param headers 附加 HTTP 请求头
+     */
+    public static void playMusic(String name, String url, Map<String, String> headers) {
+        AllMusic.side.sendMusic(name, url, headers);
     }
 
     /**

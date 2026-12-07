@@ -36,6 +36,8 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -88,9 +90,12 @@ public class AllMusicCore {
      */
     private static AllMusicHud hud;
     /**
-     * 最近一次收到的待绑定播放请求头。
+     * 最近一次收到的待绑定播放请求头及同行备用候选地址。
      */
+    private static final int MAX_PENDING_CANDIDATES = 8;
+    private static final Object PENDING_HEADERS_LOCK = new Object();
     private static volatile PendingPlayHeaders pendingHeaders;
+    private static final Map<String, Map<String, String>> pendingCandidateHeaders = new LinkedHashMap<>();
 
     public static final ScheduledExecutorService service = Executors.newScheduledThreadPool(4);
 
@@ -458,29 +463,65 @@ public class AllMusicCore {
     }
 
     static void recordPendingHeaders(String url, Map<String, String> headers) {
-        if (url == null || url.isEmpty()) {
-            pendingHeaders = null;
-            return;
+        synchronized (PENDING_HEADERS_LOCK) {
+            if (url == null || url.isEmpty()) {
+                pendingHeaders = null;
+                pendingCandidateHeaders.clear();
+                return;
+            }
+            Map<String, String> safe = PlayHeaders.sanitize(headers);
+            pendingHeaders = new PendingPlayHeaders(url, safe);
+            if (!pendingCandidateHeaders.containsKey(url)
+                    && pendingCandidateHeaders.size() >= MAX_PENDING_CANDIDATES) {
+                Iterator<String> it = pendingCandidateHeaders.keySet().iterator();
+                if (it.hasNext()) {
+                    it.next();
+                    it.remove();
+                }
+            }
+            pendingCandidateHeaders.put(url, safe);
         }
-        Map<String, String> safe = PlayHeaders.sanitize(headers);
-        if (safe.isEmpty()) {
+    }
+
+    static PendingPlayAuth consumePendingAuthForPlay(String url) {
+        synchronized (PENDING_HEADERS_LOCK) {
+            PendingPlayHeaders pending = pendingHeaders;
+            Map<String, Map<String, String>> batch = new LinkedHashMap<>(pendingCandidateHeaders);
             pendingHeaders = null;
-            return;
+            pendingCandidateHeaders.clear();
+            if (pending == null || url == null || !Objects.equals(pending.url, url)) {
+                return PendingPlayAuth.EMPTY;
+            }
+            batch.remove(url);
+            Map<String, Map<String, String>> backups = batch.isEmpty()
+                    ? Collections.emptyMap()
+                    : Collections.unmodifiableMap(batch);
+            return new PendingPlayAuth(pending.headers, backups);
         }
-        pendingHeaders = new PendingPlayHeaders(url, safe);
     }
 
     static Map<String, String> consumePendingHeadersForPlay(String url) {
-        PendingPlayHeaders pending = pendingHeaders;
-        pendingHeaders = null;
-        if (pending == null || url == null || !Objects.equals(pending.url, url)) {
-            return Collections.emptyMap();
-        }
-        return pending.headers;
+        return consumePendingAuthForPlay(url).headers;
     }
 
     static void clearPendingHeaders() {
-        pendingHeaders = null;
+        synchronized (PENDING_HEADERS_LOCK) {
+            pendingHeaders = null;
+            pendingCandidateHeaders.clear();
+        }
+    }
+
+    static final class PendingPlayAuth {
+        static final PendingPlayAuth EMPTY =
+                new PendingPlayAuth(Collections.emptyMap(), Collections.emptyMap());
+
+        final Map<String, String> headers;
+        final Map<String, Map<String, String>> backupHeaders;
+
+        PendingPlayAuth(Map<String, String> headers, Map<String, Map<String, String>> backupHeaders) {
+            this.headers = headers;
+            this.backupHeaders = backupHeaders;
+        }
     }
 
     private static final class PendingPlayHeaders {
@@ -563,9 +604,9 @@ public class AllMusicCore {
                 break;
             case PLAY:
                 MusicPack.StringMusicPack pack5 = (MusicPack.StringMusicPack) pack;
-                Map<String, String> playHeaders = consumePendingHeadersForPlay(pack5.data);
+                PendingPlayAuth playAuth = consumePendingAuthForPlay(pack5.data);
                 stopPlaying();
-                player.setMusic(pack5.data, playHeaders);
+                player.setMusic(pack5.data, playAuth.headers, playAuth.backupHeaders);
                 break;
             case IMG:
                 MusicPack.StringMusicPack pack6 = (MusicPack.StringMusicPack) pack;

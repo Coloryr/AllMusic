@@ -11,9 +11,13 @@ import com.coloryr.allmusic.client.core.player.decoder.ogg.OggDecoder;
 import com.coloryr.allmusic.codec.PlayHeaders;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
+import org.apache.hc.client5.http.protocol.RedirectLocations;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.io.CloseMode;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.openal.AL10;
 
@@ -23,10 +27,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Stack;
@@ -34,6 +42,8 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 public class AllMusicPlayer extends InputStream {
+
+    private static final Logger LOGGER = LogManager.getLogger("AllMusic Client");
 
     private final Stack<PlayTaskObj> tasks = new Stack<>();
     private final Semaphore semaphore = new Semaphore(0);
@@ -49,6 +59,7 @@ public class AllMusicPlayer extends InputStream {
     private boolean wait = false;
     private int index = -1;
     private final IntBuffer source;
+    private final boolean workerActive;
     private long local;
     private long contentLength = -1;
     private boolean isRun;
@@ -73,6 +84,7 @@ public class AllMusicPlayer extends InputStream {
 
     private AllMusicPlayer(IntBuffer source, boolean startWorkers) {
         this.source = source;
+        this.workerActive = startWorkers;
         if (startWorkers) {
             new Thread(this::run, "allmusic_run").start();
             AllMusicCore.service.scheduleAtFixedRate(this::timerTick, 0, 10, TimeUnit.MILLISECONDS);
@@ -125,10 +137,13 @@ public class AllMusicPlayer extends InputStream {
         streamClose();
         contentLength = -1;
         HttpGet request = createAudioRequest(nowTask, local);
-        response = AllMusicCore.client.execute(request);
+        HttpClientContext context = HttpClientContext.create();
+        response = AllMusicCore.client.execute(request, context);
         int statusCode = response.getCode();
         if (statusCode < 200 || statusCode >= 400) {
-            throw new IOException("Unexpected code " + statusCode);
+            String detail = formatHttpFailure(statusCode, nowTask.url, context, nowTask.headers);
+            streamClose();
+            throw new IOException(detail);
         }
         HttpEntity entity = response.getEntity();
         if (entity == null) {
@@ -234,86 +249,10 @@ public class AllMusicPlayer extends InputStream {
                     continue;
                 }
                 tasks.clear();
-                try {
-                    local = 0;
-                    connect();
-                } catch (Exception e) {
-                    e.printStackTrace();
-                    closeQuietly();
-                    clearFailedTask(currentTask);
-                    AllMusicCore.bridge.sendMessage("获取音乐失败");
-                    continue;
-                }
-
-                byte[] head = new byte[12];
-                content.mark(12);
-                int headRead = readFullyUpTo(content, head);
-                content.reset();
-                boolean fragmented = isFragmentedMp4Header(head, headRead);
-
-                if (fragmented) {
-                    File source = null;
-                    downloading = true;
-                    pendingTime = -1;
-                    try {
-                        source = downloadFragment(currentTask);
-                    } catch (Exception e) {
-                        closeQuietly();
-                        if (isRun && nowTask == currentTask) {
-                            clearFailedTask(currentTask);
-                            AllMusicCore.bridge.sendMessage("获取音乐失败");
-                            e.printStackTrace();
-                        }
-                        continue;
-                    } finally {
-                        downloading = false;
-                    }
+                if (!openWithFallback(currentTask)) {
                     if (!isRun) {
-                        deleteFileQuietly(source);
-                        closeQuietly();
                         return;
                     }
-                    if (nowTask != currentTask) {
-                        deleteFileQuietly(source);
-                        closeQuietly();
-                        continue;
-                    }
-                    fragmentFile = source;
-                    try {
-                        decoder = new FragmentedM4ADecoder(source);
-                    } catch (Exception e) {
-                        // 品牌像分片但实际是普通 MP4，回退到常规解码
-                        try {
-                            fragmentStream = new FileInputStream(source);
-                            decoder = new M4ADecoder(fragmentStream);
-                        } catch (Exception e2) {
-                            AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
-                            e2.printStackTrace();
-                            closeQuietly();
-                            clearFailedTask(currentTask);
-                            continue;
-                        }
-                    }
-                } else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0x1c) {
-                    decoder = new M4ADecoder(this);
-                } else if ((head[0] == 'I' && head[1] == 'D' && head[2] == '3')
-                        || (head[0] == (byte) 0xFF && head[1] == (byte) 0xFB)
-                        || (head[0] == (byte) 0xFF && head[1] == (byte) 0xFA)
-                        || (head[0] == (byte) 0xFF && head[1] == (byte) 0xF3)
-                        || (head[0] == (byte) 0xFF && head[1] == (byte) 0xF2)
-                        || (head[0] == (byte) 0xFF && head[1] == (byte) 0xE3)
-                        || (head[0] == (byte) 0xFF && head[1] == (byte) 0xE2)) {
-                    decoder = new Mp3Decoder(this);
-                } else if (head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C') {
-                    decoder = new FlacDecoder(this);
-                } else {
-                    decoder = new OggDecoder(this);
-                }
-
-                if (!decoder.set()) {
-                    AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
-                    closeQuietly();
-                    clearFailedTask(currentTask);
                     continue;
                 }
 
@@ -475,6 +414,18 @@ public class AllMusicPlayer extends InputStream {
      * @param headers 附加 HTTP 请求头
      */
     public void setMusic(String url, Map<String, String> headers) {
+        setMusic(url, headers, Collections.emptyMap());
+    }
+
+    /**
+     * 设置待播放音频链接、请求头及备用候选链接（按优先级排序）。
+     *
+     * @param url           主播放链接
+     * @param headers       主播放链接附加 HTTP 请求头
+     * @param backupHeaders 备用链接及各自 HTTP 请求头映射
+     */
+    public void setMusic(String url, Map<String, String> headers,
+                         Map<String, Map<String, String>> backupHeaders) {
         Map<String, String> safeHeaders = PlayHeaders.sanitize(headers);
         if (isSameTask(nowTask, url, safeHeaders)) {
             return;
@@ -488,19 +439,234 @@ public class AllMusicPlayer extends InputStream {
         closePlayer();
         PlayTaskObj taskObj = new PlayTaskObj();
         taskObj.time = 0;
+        taskObj.primaryUrl = url;
         taskObj.url = url;
         taskObj.headers = safeHeaders;
+        taskObj.backupHeaders = sanitizeBackupMap(backupHeaders, url);
         tasks.push(taskObj);
         semaphore.release();
     }
 
+    private static Map<String, Map<String, String>> sanitizeBackupMap(
+            Map<String, Map<String, String>> raw, String primaryUrl) {
+        if (raw == null || raw.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Map<String, String>> safe = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, String>> entry : raw.entrySet()) {
+            String candidate = entry.getKey();
+            if (candidate == null || candidate.isEmpty() || candidate.equalsIgnoreCase(primaryUrl)) {
+                continue;
+            }
+            safe.put(candidate, PlayHeaders.sanitize(entry.getValue()));
+        }
+        return safe.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(safe);
+    }
+
     static boolean isSameTask(PlayTaskObj task, String url, Map<String, String> sanitizedHeaders) {
-        if (task == null || task.url == null || url == null || !task.url.equalsIgnoreCase(url)) {
+        if (task == null || url == null) {
+            return false;
+        }
+        boolean urlMatch = (task.primaryUrl != null && task.primaryUrl.equalsIgnoreCase(url))
+                || (task.url != null && task.url.equalsIgnoreCase(url));
+        if (!urlMatch) {
             return false;
         }
         Map<String, String> existing = task.headers == null ? Collections.emptyMap() : task.headers;
         Map<String, String> expected = sanitizedHeaders == null ? Collections.emptyMap() : sanitizedHeaders;
         return Objects.equals(existing, expected);
+    }
+
+    boolean openWithFallback(PlayTaskObj currentTask) {
+        List<Candidate> candidates = buildCandidates(currentTask);
+        List<String> failures = new ArrayList<>();
+        boolean onlyUnsupported = !candidates.isEmpty();
+
+        for (int i = 0; i < candidates.size(); i++) {
+            if ((workerActive && !isRun) || nowTask != currentTask) {
+                closeQuietly();
+                return false;
+            }
+            Candidate candidate = candidates.get(i);
+            currentTask.url = candidate.url;
+            currentTask.headers = candidate.headers;
+            try {
+                if (openSingleCandidate(currentTask)) {
+                    if (i > 0) {
+                        LOGGER.info("备用节点起播成功 (#{}/{}): {}", i + 1, candidates.size(),
+                                safeHost(candidate.url));
+                    }
+                    return true;
+                }
+                if ((workerActive && !isRun) || nowTask != currentTask) {
+                    closeQuietly();
+                    return false;
+                }
+                String reason = "不支持的音频格式 @ " + safeHost(candidate.url);
+                failures.add(reason);
+                LOGGER.warn("播放候选失败 ({}/{}): {}", i + 1, candidates.size(), reason);
+            } catch (Exception e) {
+                onlyUnsupported = false;
+                closeQuietly();
+                if ((workerActive && !isRun) || nowTask != currentTask) {
+                    return false;
+                }
+                String reason = shortFailureReason(candidate.url, e);
+                failures.add(reason);
+                LOGGER.warn("播放候选异常 ({}/{}): {}", i + 1, candidates.size(), reason, e);
+            }
+        }
+
+        closeQuietly();
+        if ((!workerActive || isRun) && nowTask == currentTask) {
+            clearFailedTask(currentTask);
+            String summary = failures.isEmpty() ? "" : failures.get(failures.size() - 1);
+            if (onlyUnsupported) {
+                AllMusicCore.bridge.sendMessage("不支持这样的文件播放");
+            } else if (summary.isEmpty()) {
+                AllMusicCore.bridge.sendMessage("获取音乐失败");
+            } else {
+                AllMusicCore.bridge.sendMessage("获取音乐失败 (" + summary + ")");
+            }
+        }
+        return false;
+    }
+
+    private boolean openSingleCandidate(PlayTaskObj currentTask) throws Exception {
+        local = 0;
+        connect();
+
+        byte[] head = new byte[12];
+        content.mark(12);
+        int headRead = readFullyUpTo(content, head);
+        content.reset();
+        boolean fragmented = isFragmentedMp4Header(head, headRead);
+
+        if (fragmented) {
+            File source;
+            downloading = true;
+            pendingTime = -1;
+            try {
+                source = downloadFragment(currentTask);
+            } finally {
+                downloading = false;
+            }
+            if ((workerActive && !isRun) || nowTask != currentTask) {
+                deleteFileQuietly(source);
+                closeQuietly();
+                return false;
+            }
+            fragmentFile = source;
+            try {
+                decoder = new FragmentedM4ADecoder(source);
+            } catch (Exception e) {
+                // 品牌像分片但实际是普通 MP4，回退到常规解码
+                fragmentStream = new FileInputStream(source);
+                decoder = new M4ADecoder(fragmentStream);
+            }
+        } else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0x1c) {
+            decoder = new M4ADecoder(this);
+        } else if ((head[0] == 'I' && head[1] == 'D' && head[2] == '3')
+                || (head[0] == (byte) 0xFF && head[1] == (byte) 0xFB)
+                || (head[0] == (byte) 0xFF && head[1] == (byte) 0xFA)
+                || (head[0] == (byte) 0xFF && head[1] == (byte) 0xF3)
+                || (head[0] == (byte) 0xFF && head[1] == (byte) 0xF2)
+                || (head[0] == (byte) 0xFF && head[1] == (byte) 0xE3)
+                || (head[0] == (byte) 0xFF && head[1] == (byte) 0xE2)) {
+            decoder = new Mp3Decoder(this);
+        } else if (head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C') {
+            decoder = new FlacDecoder(this);
+        } else {
+            decoder = new OggDecoder(this);
+        }
+
+        if (!decoder.set()) {
+            closeQuietly();
+            return false;
+        }
+        return true;
+    }
+
+    static List<Candidate> buildCandidates(PlayTaskObj task) {
+        if (task == null || task.url == null || task.url.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Candidate> list = new ArrayList<>();
+        list.add(new Candidate(task.url, task.headers == null ? Collections.emptyMap() : task.headers));
+        if (task.backupHeaders != null) {
+            for (Map.Entry<String, Map<String, String>> entry : task.backupHeaders.entrySet()) {
+                String candUrl = entry.getKey();
+                if (candUrl != null && !candUrl.isEmpty() && !candUrl.equalsIgnoreCase(task.url)) {
+                    list.add(new Candidate(candUrl,
+                            entry.getValue() == null ? Collections.emptyMap() : entry.getValue()));
+                }
+            }
+        }
+        return list;
+    }
+
+    static String formatHttpFailure(int statusCode, String rawUrl, HttpClientContext context,
+                                    Map<String, String> headers) {
+        String host = safeHost(rawUrl);
+        String redirectHost = lastRedirectHost(context);
+        StringBuilder sb = new StringBuilder();
+        sb.append("Unexpected code ").append(statusCode).append(" @ ").append(host);
+        if (redirectHost != null && !redirectHost.equalsIgnoreCase(host)) {
+            sb.append(" -> ").append(redirectHost);
+        }
+        sb.append(" headers=").append(headers == null || headers.isEmpty() ? "[]" : headers.keySet());
+        return sb.toString();
+    }
+
+    private static String lastRedirectHost(HttpClientContext context) {
+        if (context == null) {
+            return null;
+        }
+        RedirectLocations redirects = context.getRedirectLocations();
+        if (redirects == null) {
+            return null;
+        }
+        List<URI> all = redirects.getAll();
+        if (all == null || all.isEmpty()) {
+            return null;
+        }
+        URI last = all.get(all.size() - 1);
+        return last == null ? null : last.getHost();
+    }
+
+    private static String shortFailureReason(String url, Exception e) {
+        String msg = e.getMessage();
+        if (msg != null && msg.startsWith("Unexpected code ")) {
+            int headersIdx = msg.indexOf(" headers=");
+            return headersIdx > 0 ? msg.substring(0, headersIdx) : msg;
+        }
+        String type = e.getClass().getSimpleName();
+        return (msg == null || msg.isEmpty() ? type : type + ": " + msg) + " @ " + safeHost(url);
+    }
+
+    private static String safeHost(String url) {
+        if (url == null || url.isEmpty()) {
+            return "unknown";
+        }
+        try {
+            String host = URI.create(url).getHost();
+            if (host != null && !host.isEmpty()) {
+                return host;
+            }
+        } catch (IllegalArgumentException ignored) {
+        }
+        int query = url.indexOf('?');
+        return query > 0 ? url.substring(0, query) : url;
+    }
+
+    static final class Candidate {
+        final String url;
+        final Map<String, String> headers;
+
+        Candidate(String url, Map<String, String> headers) {
+            this.url = url;
+            this.headers = headers;
+        }
     }
 
     static HttpGet createAudioRequest(PlayTaskObj task, long offset) {

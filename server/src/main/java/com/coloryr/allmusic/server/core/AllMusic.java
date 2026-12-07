@@ -412,9 +412,10 @@ public class AllMusic {
         SongInfoObj music = PlayMusic.nowPlayMusic;
         String url = PlayMusic.url;
         Map<String, String> headers = PlayMusic.headers;
+        Map<String, Map<String, String>> backupHeaders = PlayMusic.backupHeaders;
         if (music != null && url != null) {
             AllMusic.side.sendHudPos(player1);
-            AllMusic.side.sendMusic(player1, url, headers);
+            AllMusic.side.sendMusic(player1, url, headers, backupHeaders);
             AllMusic.side.sendPic(player1, music.getPicUrl());
             AllMusic.side.runTask(() -> AllMusic.side.sendPos(player1, (int) PlayMusic.musicNowTime), 20);
         }

@@ -60,4 +60,15 @@ public interface IMusicApi {
     default Map<String, String> getPlayHeaders(String id, String url) {
         return UrlHeaderMatcher.match(url, getPlayHeaderRules());
     }
+
+    /**
+     * 获取曲目备用播放地址列表（按优先级从高到低排序，不含主播放地址）。
+     * 客户端在主地址播放失败时可依次尝试这些备用地址，并通过 {@link #getPlayHeaders(String, String)} 匹配各自请求头。
+     *
+     * @param id 曲目编号
+     * @return 备用播放地址列表；不支持或无备用地址时返回空列表
+     */
+    default List<String> getPlayBackupUrls(String id) {
+        return Collections.emptyList();
+    }
 }

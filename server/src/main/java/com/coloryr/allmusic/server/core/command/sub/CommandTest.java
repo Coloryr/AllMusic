@@ -6,6 +6,7 @@ import com.coloryr.allmusic.server.core.command.ACommand;
 import com.coloryr.allmusic.server.core.music.PlayRuntime;
 import com.coloryr.allmusic.server.core.objs.music.SongInfoObj;
 
+import java.util.List;
 import java.util.Map;
 
 public class CommandTest extends ACommand {
@@ -50,6 +51,11 @@ public class CommandTest extends ACommand {
                 if (!headers.isEmpty()) {
                     AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>附加请求头 "
                             + String.join(", ", headers.keySet()));
+                }
+                List<String> backups = api.getPlayBackupUrls(musicID);
+                if (backups != null && !backups.isEmpty()) {
+                    AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>备用地址数 "
+                            + backups.size());
                 }
             } catch (Exception e) {
                 AllMusic.side.sendMessage(sender, "<light_purple>[AllMusic]<dark_green>测试解析错误");

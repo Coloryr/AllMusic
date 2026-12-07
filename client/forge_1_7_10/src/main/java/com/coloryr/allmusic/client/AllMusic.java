@@ -65,10 +65,12 @@ public class AllMusic implements AllMusicBridge {
         String finalData = data;
         FMLClientHandler.instance()
                 .getClient()
-                .func_152344_a(
-                        () -> FMLClientHandler.instance()
-                                .getClient().ingameGUI.getChatGUI()
-                                .addToSentMessages(finalData));
+                .func_152344_a(() -> {
+                    Minecraft mc = FMLClientHandler.instance().getClient();
+                    if (mc != null && mc.ingameGUI != null && mc.ingameGUI.getChatGUI() != null) {
+                        mc.ingameGUI.getChatGUI().printChatMessage(new ChatComponentText(finalData));
+                    }
+                });
     }
 
     @Mod.EventHandler

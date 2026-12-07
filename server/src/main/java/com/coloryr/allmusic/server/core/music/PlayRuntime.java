@@ -9,7 +9,10 @@ import com.coloryr.allmusic.server.core.objs.music.SongInfoObj;
 import com.coloryr.allmusic.server.core.utils.HudUtils;
 import com.coloryr.allmusic.server.core.utils.TextUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -58,6 +61,8 @@ public class PlayRuntime {
         PlayMusic.musicLessTime = 0;
     }
 
+    public static final int MAX_BACKUP_URLS = 6;
+
     /**
      * 安全解析曲目播放所需的自定义 HTTP 请求头。
      * <p>
@@ -84,6 +89,49 @@ public class PlayRuntime {
     }
 
     /**
+     * 安全解析曲目备用播放地址及各自请求头。
+     *
+     * @param api        音乐源实例
+     * @param id         曲目编号
+     * @param primaryUrl 主播放地址（自动去重）
+     * @return 按优先级保序的备用地址到请求头映射
+     */
+    public static Map<String, Map<String, String>> resolvePlayBackups(
+            IMusicApi api, String id, String primaryUrl) {
+        if (api == null || id == null || primaryUrl == null) {
+            return Collections.emptyMap();
+        }
+        try {
+            List<String> candidates = api.getPlayBackupUrls(id);
+            if (candidates == null || candidates.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            Map<String, Map<String, String>> resolved = new LinkedHashMap<>();
+            for (String candidate : candidates) {
+                if (candidate == null || candidate.isEmpty() || candidate.equals(primaryUrl)) {
+                    continue;
+                }
+                if (candidate.getBytes(StandardCharsets.UTF_8).length > PlayHeaders.MAX_URL_BYTES) {
+                    continue;
+                }
+                if (!resolved.containsKey(candidate)) {
+                    resolved.put(candidate, resolvePlayHeaders(api, id, candidate));
+                    if (resolved.size() >= MAX_BACKUP_URLS) {
+                        break;
+                    }
+                }
+            }
+            return resolved.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(resolved);
+        } catch (Throwable e) {
+            if (AllMusic.log != null) {
+                AllMusic.log.data("<light_purple>[AllMusic]<red>获取备用播放地址失败，已忽略回落列表");
+            }
+            e.printStackTrace();
+            return Collections.emptyMap();
+        }
+    }
+
+    /**
      * 清空歌曲数据
      */
     public static void clear() {
@@ -98,6 +146,7 @@ public class PlayRuntime {
         PlayMusic.nowPlayMusic = null;
         PlayMusic.url = null;
         PlayMusic.headers = Collections.emptyMap();
+        PlayMusic.backupHeaders = Collections.emptyMap();
         AllMusic.side.updateInfo();
         HudUtils.sendClearHud();
         HudUtils.sendHudNowData();
@@ -292,6 +341,7 @@ public class PlayRuntime {
                     if (nextUrl == null) {
                         PlayMusic.url = null;
                         PlayMusic.headers = Collections.emptyMap();
+                        PlayMusic.backupHeaders = Collections.emptyMap();
                         String data = AllMusic.getMessage().musicPlay.emptyCanPlay;
                         AllMusic.side.broadcastInTask(data.replace(ARG.musicId, PlayMusic.nowPlayMusic.getId()));
                         PlayMusic.nowPlayMusic = null;
@@ -299,6 +349,9 @@ public class PlayRuntime {
                     }
                     // 先更新 headers 再暴露 url，避免在途进服补发读到新 url 与旧/空 headers
                     PlayMusic.headers = resolvePlayHeaders(api, PlayMusic.nowPlayMusic.getId(), nextUrl);
+                    PlayMusic.backupHeaders = PlayMusic.nowPlayMusic.getPlayerUrl() == null
+                            ? resolvePlayBackups(api, PlayMusic.nowPlayMusic.getId(), nextUrl)
+                            : Collections.emptyMap();
                     PlayMusic.url = nextUrl;
 
                     if (PlayMusic.nowPlayMusic.getPlayerUrl() == null)
@@ -309,7 +362,7 @@ public class PlayRuntime {
                     if (PlayMusic.nowPlayMusic.getLength() != 0) {
                         PlayMusic.musicAllTime = PlayMusic.musicLessTime = PlayMusic.nowPlayMusic.getLength() + AllMusic.getConfig().fixSongTime;
                         isPlay = true;
-                        AllMusic.side.sendMusic(PlayMusic.url, PlayMusic.headers);
+                        AllMusic.side.sendMusic(PlayMusic.url, PlayMusic.headers, PlayMusic.backupHeaders);
                         if (!AllMusic.getConfig().mutePlayMessage) {
                             SongInfoObj music = PlayMusic.nowPlayMusic;
                             if (AllMusic.getConfig().showInBar) {

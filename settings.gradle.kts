@@ -15,6 +15,7 @@ include(":client:fabric_1_21_11")
 include(":client:fabric_26_1")
 include(":client:fabric_26_2")
 include(":client:fabric_26_3")
+include(":client:fabric_26_4")
 
 include(":client:forge_1_7_10")
 include(":client:forge_1_12_2")
@@ -29,6 +30,7 @@ include(":client:neoforge_1_21_11")
 include(":client:neoforge_26_1")
 include(":client:neoforge_26_2")
 include(":client:neoforge_26_3")
+include(":client:neoforge_26_4")
 
 include(":server")
 

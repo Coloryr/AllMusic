@@ -27,6 +27,7 @@ dependencies {
 tasks {
     processResources {
         val modVersion = project.version.toString()
+        inputs.property("modVersion", modVersion)
         filesMatching("META-INF/neoforge.mods.toml") {
             expand("version" to modVersion)
         }

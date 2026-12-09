@@ -7,7 +7,9 @@ import net.minecraft.network.chat.MutableComponent;
 public class LogForge implements IAllMusicLogger {
     @Override
     public void data(Component data) {
-        MutableComponent component = AllMusicServer.parse(data);
-        AllMusicServer.server.sendSystemMessage(component);
+        if (AllMusicServer.server != null) {
+            MutableComponent component = AllMusicServer.parse(data);
+            AllMusicServer.server.sendSystemMessage(component);
+        }
     }
 }

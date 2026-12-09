@@ -49,6 +49,7 @@ dependencies {
 tasks {
     processResources {
         val modVersion = project.version.toString()
+        inputs.property("modVersion", modVersion)
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
         filesMatching("META-INF/neoforge.mods.toml") {

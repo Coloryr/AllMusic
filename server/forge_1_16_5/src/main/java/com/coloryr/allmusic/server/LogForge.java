@@ -8,7 +8,9 @@ import java.util.UUID;
 public class LogForge implements IAllMusicLogger {
     @Override
     public void data(Component data) {
-        net.minecraft.network.chat.Component textComponent = AllMusicServer.parse(data);
-        AllMusicServer.server.sendMessage(textComponent, UUID.randomUUID());
+        if (AllMusicServer.server != null) {
+            net.minecraft.network.chat.Component textComponent = AllMusicServer.parse(data);
+            AllMusicServer.server.sendMessage(textComponent, UUID.randomUUID());
+        }
     }
 }

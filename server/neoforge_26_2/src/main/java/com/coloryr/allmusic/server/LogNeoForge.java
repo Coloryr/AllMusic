@@ -6,6 +6,8 @@ import net.kyori.adventure.text.Component;
 public class LogNeoForge implements IAllMusicLogger {
     @Override
     public void data(Component data) {
-        AllMusicServer.audiences.console().sendMessage(data);
+        if (AllMusicServer.audiences != null) {
+            AllMusicServer.audiences.console().sendMessage(data);
+        }
     }
 }

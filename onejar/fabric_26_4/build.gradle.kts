@@ -41,6 +41,7 @@ dependencies {
 tasks {
     processResources {
         val modVersion = project.version.toString()
+        inputs.property("modVersion", modVersion)
         // onejar 自己的 fabric.mod.json 优先（排在 srcDirs 第一位），
         // client/server 的 fabric.mod.json 作为重复项被排除
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE

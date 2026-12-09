@@ -7,7 +7,9 @@ import net.minecraft.util.text.ITextComponent;
 public class LogForge implements IAllMusicLogger {
     @Override
     public void data(Component data) {
-        ITextComponent textComponent = AllMusicServer.parse(data);
-        AllMusicServer.server.sendMessage(textComponent);
+        if (AllMusicServer.server != null) {
+            ITextComponent textComponent = AllMusicServer.parse(data);
+            AllMusicServer.server.sendMessage(textComponent);
+        }
     }
 }

@@ -7,7 +7,9 @@ import net.minecraft.util.IChatComponent;
 public class LogForge implements IAllMusicLogger {
     @Override
     public void data(Component data) {
-        IChatComponent textComponent = AllMusicServer.parse(data);
-        AllMusicServer.server.addChatMessage(textComponent);
+        if (AllMusicServer.server != null) {
+            IChatComponent textComponent = AllMusicServer.parse(data);
+            AllMusicServer.server.addChatMessage(textComponent);
+        }
     }
 }

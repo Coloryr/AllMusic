@@ -24,7 +24,7 @@ dependencies {
     compileOnly("com.google.code.gson:gson:${Versions.gson}")
     compileOnly("net.kyori:adventure-text-minimessage:${Versions.minimessage}")
     compileOnly("org.lwjgl.lwjgl:lwjgl:2.9.3")
-    compileOnly("org.apache.logging.log4j:log4j-core:2.25.4")
+    compileOnly("org.apache.logging.log4j:log4j-core:2.0-beta9")
 }
 
 tasks.register("buildOneJar") {

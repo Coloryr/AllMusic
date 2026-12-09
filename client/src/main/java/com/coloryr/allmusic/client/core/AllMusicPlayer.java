@@ -493,8 +493,8 @@ public class AllMusicPlayer extends InputStream {
             try {
                 if (openSingleCandidate(currentTask)) {
                     if (i > 0) {
-                        LOGGER.info("备用节点起播成功 (#{}/{}): {}", i + 1, candidates.size(),
-                                safeHost(candidate.url));
+                        LOGGER.info("备用节点起播成功 (" + (i + 1) + "/" + candidates.size() + "): "
+                                + safeHost(candidate.url));
                     }
                     return true;
                 }
@@ -504,7 +504,7 @@ public class AllMusicPlayer extends InputStream {
                 }
                 String reason = "不支持的音频格式 @ " + safeHost(candidate.url);
                 failures.add(reason);
-                LOGGER.warn("播放候选失败 ({}/{}): {}", i + 1, candidates.size(), reason);
+                LOGGER.warn("播放候选失败 (" + (i + 1) + "/" + candidates.size() + "): " + reason);
             } catch (Exception e) {
                 onlyUnsupported = false;
                 closeQuietly();
@@ -513,7 +513,7 @@ public class AllMusicPlayer extends InputStream {
                 }
                 String reason = shortFailureReason(candidate.url, e);
                 failures.add(reason);
-                LOGGER.warn("播放候选异常 ({}/{}): {}", i + 1, candidates.size(), reason, e);
+                LOGGER.warn("播放候选异常 (" + (i + 1) + "/" + candidates.size() + "): " + reason, e);
             }
         }
 

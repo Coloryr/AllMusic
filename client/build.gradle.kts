@@ -28,13 +28,15 @@ dependencies {
 
     compileOnly("com.google.code.gson:gson:${Versions.gson}")
     compileOnly("org.lwjgl.lwjgl:lwjgl:2.9.3")
-    compileOnly("org.apache.logging.log4j:log4j-core:2.25.4")
+    // 编译基线必须与 1.7.10 实例实际加载的版本一致（libraries 下为 2.0-beta9-fixed），
+    // 否则 2.x 专有的定长参数重载会在编译期通过、运行期抛 NoSuchMethodError
+    compileOnly("org.apache.logging.log4j:log4j-core:2.0-beta9")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("io.netty:netty-all:4.1.109.Final")
     testImplementation("com.google.code.gson:gson:${Versions.gson}")
     testImplementation("org.lwjgl.lwjgl:lwjgl:2.9.3")
-    testImplementation("org.apache.logging.log4j:log4j-core:2.25.4")
+    testImplementation("org.apache.logging.log4j:log4j-core:2.0-beta9")
 }
 
 tasks.register("buildClient") {

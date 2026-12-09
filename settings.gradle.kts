@@ -43,6 +43,7 @@ include(":server:fabric_1_21_11")
 include(":server:fabric_26_1")
 include(":server:fabric_26_2")
 include(":server:fabric_26_3")
+include(":server:fabric_26_4")
 
 include(":server:forge_1_7_10")
 include(":server:forge_1_12_2")
@@ -56,6 +57,7 @@ include(":server:neoforge_1_21_11")
 include(":server:neoforge_26_1")
 include(":server:neoforge_26_2")
 include(":server:neoforge_26_3")
+include(":server:neoforge_26_4")
 
 include(":server:spigot")
 include(":server:paper")
@@ -75,6 +77,7 @@ include(":onejar:fabric_1_21_11")
 include(":onejar:fabric_26_1")
 include(":onejar:fabric_26_2")
 include(":onejar:fabric_26_3")
+include(":onejar:fabric_26_4")
 
 include(":onejar:neoforge_1_21")
 include(":onejar:neoforge_1_21_4")
@@ -83,6 +86,7 @@ include(":onejar:neoforge_1_21_11")
 include(":onejar:neoforge_26_1")
 include(":onejar:neoforge_26_2")
 include(":onejar:neoforge_26_3")
+include(":onejar:neoforge_26_4")
 
 pluginManagement {
     repositories {

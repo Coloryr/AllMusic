@@ -5,31 +5,37 @@ import com.coloryr.allmusic.client.core.Point2f;
 import com.coloryr.allmusic.client.core.render.TextureRender;
 import com.coloryr.allmusic.codec.HudPosType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.render.TextureSetup;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.client.renderer.texture.TextureContents;
+import net.minecraft.client.renderer.texture.TextureHandle;
 import net.minecraft.resources.Identifier;
 import org.joml.Matrix3x2f;
 
 public class TexRender extends TextureRender {
-    private final SimpleTexture sourceTexture;
+    private final Identifier location;
+    private TextureHandle sourceTexture;
 
     public TexRender(String texture) {
         super(texture);
-        Identifier location = Identifier.fromNamespaceAndPath(AllMusicClient.MODID, texture);
-        sourceTexture = new SimpleTexture(location);
+        location = Identifier.fromNamespaceAndPath(AllMusicClient.MODID, texture);
 
         try {
-            TextureContents contents = sourceTexture.loadContents(Minecraft.getInstance().getResourceManager());
-
+            TextureContents contents = TextureContents.load(Minecraft.getInstance().getResourceManager(), location);
             width = contents.image().getWidth();
             height = contents.image().getHeight();
-
-            sourceTexture.apply(contents);
+            contents.close();
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    private TextureHandle texture() {
+        if (sourceTexture == null) {
+            sourceTexture = Minecraft.getInstance().getTextureManager().getTexture(location);
+        }
+
+        return sourceTexture;
     }
 
     @Override
@@ -52,8 +58,10 @@ public class TexRender extends TextureRender {
 
         int color = 0xFFFFFF00 + (int) (255 * alpha);
 
-        AllMusicClient.context.submitGuiElementRenderState(new FloatRenderState(RenderPipelines.GUI_TEXTURED,
-                TextureSetup.singleTexture(sourceTexture.getTextureView(), sourceTexture.getSampler()),
+        TextureHandle texture = texture();
+
+        AllMusicClient.context.submitGuiElementRenderState(new FloatRenderState(GuiPipeline.TEXTURED,
+                TextureSetup.singleTexture(texture.textureView(), texture.sampler()),
                 matrix, x0, y0, x1, y1, u0, u1, v0, v1, color, AllMusicClient.context.peekScissorStack()));
     }
 
@@ -77,8 +85,10 @@ public class TexRender extends TextureRender {
 
         int color = 0xFFFFFF00 + (int) (255 * alpha);
 
-        AllMusicClient.context.submitGuiElementRenderState(new FloatRenderState(RenderPipelines.GUI_TEXTURED,
-                TextureSetup.singleTexture(sourceTexture.getTextureView(), sourceTexture.getSampler()),
+        TextureHandle texture = texture();
+
+        AllMusicClient.context.submitGuiElementRenderState(new FloatRenderState(GuiPipeline.TEXTURED,
+                TextureSetup.singleTexture(texture.textureView(), texture.sampler()),
                 matrix, x0, y0, x1, y1, u0, u1, v0, v1, color, AllMusicClient.context.peekScissorStack()));
     }
 
@@ -102,8 +112,10 @@ public class TexRender extends TextureRender {
 
         int color = 0xFFFFFF00 + (int) (255 * alpha);
 
-        AllMusicClient.context.submitGuiElementRenderState(new FloatRenderState(RenderPipelines.GUI_TEXTURED,
-                TextureSetup.singleTexture(sourceTexture.getTextureView(), sourceTexture.getSampler()),
+        TextureHandle texture = texture();
+
+        AllMusicClient.context.submitGuiElementRenderState(new FloatRenderState(GuiPipeline.TEXTURED,
+                TextureSetup.singleTexture(texture.textureView(), texture.sampler()),
                 matrix, x0, y0, x1, y1, u0, u1, v0, v1, color, AllMusicClient.context.peekScissorStack()));
     }
 }

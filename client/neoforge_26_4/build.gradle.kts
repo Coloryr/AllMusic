@@ -24,13 +24,14 @@ dependencies {
 
 tasks {
     processResources {
+        val modVersion = project.version.toString()
         filesMatching("META-INF/neoforge.mods.toml") {
-            expand("version" to project.version)
+            expand("version" to modVersion)
         }
     }
 
     shadowJar {
-        archiveFileName.set("[neoforge-26.3]AllMusic_Client-${project.version}.jar")
+        archiveFileName.set("[neoforge-26.4]AllMusic_Client-${project.version}.jar")
         destinationDirectory.set(file("${parent!!.projectDir}/../build"))
     }
 

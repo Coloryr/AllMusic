@@ -16,9 +16,10 @@ dependencies {
 
 tasks {
     processResources {
+        val modVersion = project.version.toString()
         filesMatching("fabric.mod.json") {
             expand(
-                "version" to project.version
+                "version" to modVersion
             )
         }
     }

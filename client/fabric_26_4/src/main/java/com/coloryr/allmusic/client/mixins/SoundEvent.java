@@ -14,9 +14,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(SoundManager.class)
 public class SoundEvent {
     @Inject(method = "play", at = @At("HEAD"), cancellable = true)
-    public void play(SoundInstance sound, CallbackInfoReturnable<SoundEngine.PlayResult> cir) {
+    public void play(SoundInstance instance, CallbackInfoReturnable<SoundEngine.PlayResult> cir) {
         if (AllMusicCore.isPlay()) {
-            SoundSource data = sound.getSource();
+            SoundSource data = instance.getSource();
             switch (data) {
                 case RECORDS, MUSIC: {
                     cir.cancel();
@@ -27,9 +27,9 @@ public class SoundEvent {
     }
 
     @Inject(method = "playDelayed", at = @At("HEAD"), cancellable = true)
-    public void play(SoundInstance soundInstance, int delay, CallbackInfo info) {
+    public void play(SoundInstance instance, int delay, CallbackInfo info) {
         if (AllMusicCore.isPlay()) {
-            SoundSource data = soundInstance.getSource();
+            SoundSource data = instance.getSource();
             switch (data) {
                 case RECORDS, MUSIC -> info.cancel();
             }

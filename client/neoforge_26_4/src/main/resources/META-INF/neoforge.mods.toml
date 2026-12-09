@@ -24,14 +24,14 @@ description = '''AllMusic Client Mod'''
 [[dependencies.allmusic_client]]
 modId = "neoforge"
 type = "required"
-versionRange = "[26.3.0.6-beta,)"
+versionRange = "[26.4.0.0-beta,)"
 ordering = "NONE"
 side = "CLIENT"
 
 [[dependencies.allmusic_client]]
 modId = "minecraft"
 type = "required"
-versionRange = "[26.3,)"
+versionRange = "[26.4,)"
 ordering = "NONE"
 side = "CLIENT"
 

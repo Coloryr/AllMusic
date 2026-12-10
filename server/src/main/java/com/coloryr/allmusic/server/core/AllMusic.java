@@ -399,16 +399,26 @@ public class AllMusic {
                 return;
             }
 
-            AllMusic.side.runTask(() -> {
-                SongInfoObj music = PlayMusic.nowPlayMusic;
-                if (music != null && PlayMusic.url != null) {
-                    AllMusic.side.sendHudPos(player1);
-                    AllMusic.side.sendMusic(player1, PlayMusic.url);
-                    AllMusic.side.sendPic(player1, music.getPicUrl());
-                    AllMusic.side.runTask(() -> AllMusic.side.sendPos(player1, (int) PlayMusic.musicNowTime), 20);
-                }
-            });
+            AllMusic.side.runTask(() -> sendJoinPlayToPlayer(player1));
         });
+    }
+
+    /**
+     * 向刚进服的玩家补发当前正在播放曲目的界面与播放包。
+     *
+     * @param player1 小写化用户名
+     */
+    public static void sendJoinPlayToPlayer(String player1) {
+        SongInfoObj music = PlayMusic.nowPlayMusic;
+        String url = PlayMusic.url;
+        Map<String, String> headers = PlayMusic.headers;
+        Map<String, Map<String, String>> backupHeaders = PlayMusic.backupHeaders;
+        if (music != null && url != null) {
+            AllMusic.side.sendHudPos(player1);
+            AllMusic.side.sendMusic(player1, url, headers, backupHeaders);
+            AllMusic.side.sendPic(player1, music.getPicUrl());
+            AllMusic.side.runTask(() -> AllMusic.side.sendPos(player1, (int) PlayMusic.musicNowTime), 20);
+        }
     }
 
     /**

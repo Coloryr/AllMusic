@@ -5,6 +5,9 @@ import io.netty.buffer.Unpooled;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class MusicPacketCodec {
     public static final CommandType[] types = CommandType.values();
@@ -95,6 +98,16 @@ public class MusicPacketCodec {
                 buf.writeLong(pack5.time);
                 buf.writeLong(pack5.now);
                 break;
+            case PLAY_HEADERS:
+                MusicPack.PlayHeadersMusicPack pack6 = (MusicPack.PlayHeadersMusicPack) pack;
+                writeString(buf, pack6.url == null ? "" : pack6.url);
+                Map<String, String> headers = PlayHeaders.sanitize(pack6.headers);
+                buf.writeInt(headers.size());
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    writeString(buf, entry.getKey());
+                    writeString(buf, entry.getValue());
+                }
+                break;
         }
     }
 
@@ -156,11 +169,48 @@ public class MusicPacketCodec {
             case TIME:
                 pack = new MusicPack.TimeMusicPack(buf.readLong(), buf.readLong());
                 break;
+            case PLAY_HEADERS:
+                pack = decodePlayHeaders(buf);
+                break;
             default:
                 pack = new MusicPack(type1);
         }
         buf.clear();
 
         return pack;
+    }
+
+    private static MusicPack.PlayHeadersMusicPack decodePlayHeaders(ByteBuf buf) {
+        String url = readBoundedString(buf, PlayHeaders.MAX_URL_BYTES);
+        if (url == null || buf.readableBytes() < 4) {
+            return new MusicPack.PlayHeadersMusicPack(url == null ? "" : url, Collections.emptyMap());
+        }
+        int count = buf.readInt();
+        if (count <= 0 || count > PlayHeaders.MAX_HEADERS) {
+            return new MusicPack.PlayHeadersMusicPack(url, Collections.emptyMap());
+        }
+        Map<String, String> headers = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            String key = readBoundedString(buf, PlayHeaders.MAX_NAME_BYTES);
+            String value = readBoundedString(buf, PlayHeaders.MAX_VALUE_BYTES);
+            if (key == null || value == null) {
+                break;
+            }
+            headers.put(key, value);
+        }
+        return new MusicPack.PlayHeadersMusicPack(url, headers);
+    }
+
+    private static String readBoundedString(ByteBuf buf, int maxBytes) {
+        if (buf.readableBytes() < 4) {
+            return null;
+        }
+        int size = buf.readInt();
+        if (size < 0 || size > maxBytes || size > buf.readableBytes()) {
+            return null;
+        }
+        byte[] temp = new byte[size];
+        buf.readBytes(temp);
+        return new String(temp, StandardCharsets.UTF_8);
     }
 }

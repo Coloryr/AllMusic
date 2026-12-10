@@ -3,6 +3,7 @@ package com.coloryr.allmusic.server.core.side;
 import com.coloryr.allmusic.codec.CommandType;
 import com.coloryr.allmusic.codec.HudPosObj;
 import com.coloryr.allmusic.codec.MusicPack;
+import com.coloryr.allmusic.codec.PlayHeaders;
 import com.coloryr.allmusic.server.core.AllMusic;
 import com.coloryr.allmusic.server.core.IMusicApi;
 import com.coloryr.allmusic.server.core.music.PlayMusic;
@@ -14,10 +15,16 @@ import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 public abstract class BaseSide {
+    private final Object playSendLock = new Object();
+
     /**
      * 主线程运行任务
      *
@@ -224,6 +231,30 @@ public abstract class BaseSide {
      * @param url    地址
      */
     public final void sendMusic(String player, String url) {
+        sendMusic(player, url, Collections.emptyMap());
+    }
+
+    /**
+     * 向指定玩家发送播放歌曲指令及附加 HTTP 请求头
+     *
+     * @param player  玩家
+     * @param url     地址
+     * @param headers 附加 HTTP 请求头
+     */
+    public final void sendMusic(String player, String url, Map<String, String> headers) {
+        sendMusic(player, url, headers, Collections.emptyMap());
+    }
+
+    /**
+     * 向指定玩家发送播放歌曲指令、附加 HTTP 请求头以及备用地址映射
+     *
+     * @param player        玩家
+     * @param url           主地址
+     * @param headers       主地址附加 HTTP 请求头
+     * @param backupHeaders 备用地址及其请求头映射（按优先级排序）
+     */
+    public final void sendMusic(String player, String url, Map<String, String> headers,
+                                Map<String, Map<String, String>> backupHeaders) {
         PlayMusic.addNowPlayPlayer(player);
         Object player1 = getPlayer(player);
         if (player1 == null)
@@ -231,11 +262,55 @@ public abstract class BaseSide {
         try {
             if (AllMusic.isSkip(player, getPlayerServer(player), false))
                 return;
-            send(player1, new MusicPack.StringMusicPack(CommandType.PLAY, url));
+            Map<String, String> safeHeaders = PlayHeaders.sanitize(headers);
+            Map<String, Map<String, String>> safeBackups = sanitizeBackups(backupHeaders, url);
+            emitMusicPackets(player1, url, safeHeaders, safeBackups);
         } catch (Exception e) {
             AllMusic.log.data("<light_purple>[AllMusic]<red>歌曲指令发送出错");
             e.printStackTrace();
         }
+    }
+
+    /**
+     * 按固定顺序原子发送备用地址请求头、主地址请求头与播放包，避免多线程下跨曲目交错。
+     */
+    private void emitMusicPackets(Object player, String url, Map<String, String> safeHeaders,
+                                  Map<String, Map<String, String>> safeBackups) {
+        synchronized (playSendLock) {
+            if (!safeBackups.isEmpty()) {
+                for (Map.Entry<String, Map<String, String>> entry : safeBackups.entrySet()) {
+                    send(player, new MusicPack.PlayHeadersMusicPack(entry.getKey(), entry.getValue()));
+                }
+                send(player, new MusicPack.PlayHeadersMusicPack(url, safeHeaders));
+            } else if (!safeHeaders.isEmpty()) {
+                send(player, new MusicPack.PlayHeadersMusicPack(url, safeHeaders));
+            }
+            send(player, new MusicPack.StringMusicPack(CommandType.PLAY, url));
+        }
+    }
+
+    private static Map<String, Map<String, String>> sanitizeBackups(
+            Map<String, Map<String, String>> backupHeaders, String primaryUrl) {
+        if (backupHeaders == null || backupHeaders.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Map<String, String>> safe = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, String>> entry : backupHeaders.entrySet()) {
+            String candidate = entry.getKey();
+            if (candidate == null || candidate.isEmpty() || candidate.equals(primaryUrl)) {
+                continue;
+            }
+            if (candidate.getBytes(StandardCharsets.UTF_8).length > PlayHeaders.MAX_URL_BYTES) {
+                continue;
+            }
+            if (!safe.containsKey(candidate)) {
+                safe.put(candidate, PlayHeaders.sanitize(entry.getValue()));
+                if (safe.size() >= 6) {
+                    break;
+                }
+            }
+        }
+        return safe.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(safe);
     }
 
     /**
@@ -442,6 +517,30 @@ public abstract class BaseSide {
      * @param url 歌曲Url
      */
     public final void sendMusic(String url) {
+        sendMusic(url, Collections.emptyMap());
+    }
+
+    /**
+     * 发送播放歌曲指令及附加 HTTP 请求头
+     *
+     * @param url     歌曲Url
+     * @param headers 附加 HTTP 请求头
+     */
+    public final void sendMusic(String url, Map<String, String> headers) {
+        sendMusic(url, headers, Collections.emptyMap());
+    }
+
+    /**
+     * 发送播放歌曲指令、附加 HTTP 请求头以及备用地址映射
+     *
+     * @param url           主地址
+     * @param headers       附加 HTTP 请求头
+     * @param backupHeaders 备用地址及其请求头映射（按优先级排序）
+     */
+    public final void sendMusic(String url, Map<String, String> headers,
+                                Map<String, Map<String, String>> backupHeaders) {
+        Map<String, String> safeHeaders = PlayHeaders.sanitize(headers);
+        Map<String, Map<String, String>> safeBackups = sanitizeBackups(backupHeaders, url);
         for (Object player : getPlayers()) {
             String name = getPlayerName(player);
             if (name == null)
@@ -450,7 +549,7 @@ public abstract class BaseSide {
             if (AllMusic.isSkip(name, getPlayerServer(player), false))
                 continue;
             try {
-                send(player, new MusicPack.StringMusicPack(CommandType.PLAY, url));
+                emitMusicPackets(player, url, safeHeaders, safeBackups);
                 PlayMusic.addNowPlayPlayer(name);
             } catch (Exception e) {
                 AllMusic.log.data("<light_purple>[AllMusic]<red>歌曲指令发送出错");

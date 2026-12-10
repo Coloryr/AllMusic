@@ -23,7 +23,9 @@ dependencies {
     compileOnly("com.google.code.gson:gson:${Versions.gson}")
     compileOnly("net.kyori:adventure-text-minimessage:${Versions.minimessage}")
 
-//    testImplementation("com.google.code.gson:gson:${Versions.gson}")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.google.code.gson:gson:${Versions.gson}")
+    testImplementation("net.kyori:adventure-text-minimessage:${Versions.minimessage}")
 }
 
 tasks.register("buildServer") {

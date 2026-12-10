@@ -1,5 +1,7 @@
 package com.coloryr.allmusic.codec;
 
+import java.util.Map;
+
 public class MusicPack {
     public CommandType type;
 
@@ -57,6 +59,20 @@ public class MusicPack {
             super(CommandType.TIME);
             this.now = now;
             this.time = time;
+        }
+    }
+
+    /**
+     * 伴随播放指令下发的自定义 HTTP 请求头数据包。
+     */
+    public static class PlayHeadersMusicPack extends MusicPack {
+        public String url;
+        public Map<String, String> headers;
+
+        public PlayHeadersMusicPack(String url, Map<String, String> headers) {
+            super(CommandType.PLAY_HEADERS);
+            this.url = url == null ? "" : url;
+            this.headers = PlayHeaders.sanitize(headers);
         }
     }
 }

@@ -282,7 +282,13 @@ public class SideVelocity extends BaseSide implements IEconomy {
     private void send(Player players, byte[] data) {
         if (players == null || data == null || data.length == 0)
             return;
-        runTask(() -> players.sendPluginMessage(AllMusicVelocity.channel, data));
+        try {
+            // Velocity 的 runTask 会投递到异步调度器；直接通过线程安全的连接发送以保持包顺序
+            players.sendPluginMessage(AllMusicVelocity.channel, data);
+        } catch (Exception e) {
+            AllMusic.log.data("<light_purple>[AllMusic]<red>数据发送发生错误");
+            e.printStackTrace();
+        }
     }
 
     private boolean skip(Player player) {

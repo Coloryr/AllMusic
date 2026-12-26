@@ -29,8 +29,9 @@ dependencies {
 
 tasks.register("buildOneJar") {
     group = "build"
+    // Task paths (not task objects) make configuration-on-demand evaluate each subproject's own script.
     dependsOn(rootProject.subprojects.filter { it.path.startsWith(":onejar:") }
-        .map { it.tasks.named("build") })
+        .map { "${it.path}:build" })
 }
 
 tasks {
